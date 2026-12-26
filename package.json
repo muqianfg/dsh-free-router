@@ -1,12 +1,12 @@
 {
   "name": "dsh-free-quota",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "lib/host.js",
   "license": "MIT",
   "displayName": "免费额度 · Free Quota",
-  "description": "多平台模型选择与会话兼容性检查，平台始终由用户指定。",
+  "description": "按平台列出模型，在模型名前查看积分、切换上下文档位并检查历史图片兼容性。",
   "repository": "github:muqianfg/dsh-free-router",
   "exports": {
     ".": "./lib/host.js",

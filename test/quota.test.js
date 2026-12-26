@@ -76,10 +76,10 @@ function setup(t) {
     return a
   }
   const sid = 'thread',
-    id = 'M'
+    id = 'trae::M'
   const view = () => api.action('view', { id, sid })
   const choose = (channel, params = {}, s = sid) =>
-    api.action('choose', { id, sid: s, k: key(channel, id), params, panel: true })
+    api.action('params', { id: channel + '::M', sid: s, params, panel: true })
   const stream = (messages = [], other = {}) =>
     chunks(api.stream({ provider: 'free-quota', model: id, sessionId: sid, messages, ...other }))
   const resolve = async (mode, vision) =>
@@ -101,20 +101,68 @@ function setup(t) {
     },
   }
 }
-test('exact IDs merge despite capability differences. Similar names need explicit aliases', async (t) => {
+test('identical IDs stay platform-specific, with one entry per account pool', async (t) => {
   const f = setup(t)
+  f.add('trae')
   f.add('trae')
   f.add('workbuddy', { supportsImage: true })
   f.add('codearts', { id: 'm' })
-  assert.equal(f.api.list().length, 2)
-  assert.equal((await f.view()).group.choices.length, 2)
-  await assert.rejects(f.stream(), /选择平台/)
-  await f.api.action('alias', { channel: 'codearts', raw: 'm', alias: 'M' })
-  assert.equal(f.api.list().length, 1)
+  assert.deepEqual(
+    f.api.list().map((c) => c.name),
+    ['TRAE · Sample', 'WorkBuddy · Sample', 'CodeArts · Sample'],
+  )
+  assert.equal((await f.view()).current.accounts.length, 2)
+  await assert.rejects(f.stream([], { model: 'M' }), /重新选择/)
+  await assert.rejects(f.api.action('alias', { channel: 'codearts', raw: 'm', alias: 'M' }), /未知操作/)
+  await f.stream(past, { model: 'workbuddy::M' })
+  assert.equal(f.calls[0].req.model, 'M')
+  assert.equal(f.calls[0].a.channel, 'workbuddy')
   await f.api.action('models', { channel: 'trae', all: true, on: false })
-  assert.equal((await f.view()).group.choices.length, 2)
-  await f.api.action('alias', { channel: 'codearts', raw: 'm', alias: '' })
+  await assert.rejects(f.stream(), /重新选择/)
   assert.equal(f.api.list().length, 2)
+})
+test('account totals are not added to packages or mixed units, manual account and age are respected', async (t) => {
+  const f = setup(t),
+    a = f.add('trae'),
+    b = f.add('trae')
+  a.windows = [
+    { name: 'A', balance: 10 },
+    { name: 'B', balance: 9 },
+  ]
+  b.balance = 4.25
+  f.add('workbuddy')
+  assert.equal((await f.view()).balance.total, 14.25)
+  b.unit = '次'
+  assert.equal((await f.view()).balance.total, null)
+  await f.api.action('configure', { channel: 'trae', policy: 'manual', preferred: a.id })
+  assert.equal((await f.view()).balance.total, 10)
+  a.balance = null
+  assert.equal((await f.view()).balance.total, null)
+  a.balance = 0
+  assert.equal((await f.view()).balance.total, 0)
+  f.advance(180001)
+  assert.equal((await f.view()).balance.stale, true)
+})
+test('upgrades old per-model preferences without reviving aliases or routing ambiguous sessions', async (t) => {
+  const f = setup(t),
+    a = f.add('trae'),
+    s = f.api.state
+  const k = key(a.channel, 'M')
+  s.defaults = { [key('merged')]: k }
+  s.aliases = { [k]: 'merged' }
+  s.params[key('merged', k)] = { context: 500000 }
+  s.sessions[key('thread', 'merged')] = { k, params: { context: 1000000 } }
+  await f.api.action('filter', { on: false })
+  const upgraded = f.build()
+  try {
+    assert.equal(upgraded.list()[0].id, 'trae::M')
+    assert.equal((await upgraded.action('view', { id: 'trae::M', sid: 'thread' })).params.context, 1000000)
+    assert.equal((await upgraded.action('view', { id: 'trae::M', sid: 'other' })).params.context, 500000)
+    assert.equal(upgraded.state.aliases, undefined)
+    assert.equal(upgraded.state.accounts[0].id, a.id)
+  } finally {
+    await upgraded.close()
+  }
 })
 test('explicit session retains tiers across restart and rejects unsupported options', async (t) => {
   const f = setup(t)
@@ -130,8 +178,8 @@ test('explicit session retains tiers across restart and rejects unsupported opti
   assert.equal(f.calls[0].req.maxTokens, 8000)
   assert.equal(f.calls[0].req.reasoningEffort, 'high')
   const reopened = f.build()
-  assert.equal((await reopened.action('view', { id: 'M', sid: 'thread' })).selection.params.context, 1000000)
-  assert.equal((await reopened.action('view', { id: 'M', sid: 'new' })).selection.choice.channel, 'workbuddy')
+  assert.equal((await reopened.action('view', { id: 'trae::M', sid: 'thread' })).params.context, 1000000)
+  assert.equal((await reopened.action('view', { id: 'workbuddy::M', sid: 'new' })).params.context, 500000)
   await reopened.close()
 })
 test('image warning includes history and retry is one use, original remains intact', async (t) => {
@@ -247,7 +295,7 @@ test('account lock release, manual account choice, balance, token counts, usage 
   await f.stream()
   assert.equal(f.calls[0].a, b)
   await f.api.action('configure', { channel: 'trae', policy: 'manual', preferred: a.id })
-  const gen = f.api.stream({ model: 'M', sessionId: 'thread', messages: [] })
+  const gen = f.api.stream({ model: 'trae::M', sessionId: 'thread', messages: [] })
   await gen.next()
   await assert.rejects(f.stream(), /忙碌/)
   await gen.return()
@@ -310,7 +358,7 @@ test('private accounts and masked login, URLs, health and removal', async (t) =>
   await new Promise((r) => setImmediate(r))
   const v = await f.api.action('view')
   assert.doesNotMatch(JSON.stringify(v), /private-user/)
-  assert.equal(v.groups.length, 1)
+  assert.equal(v.models.length, 1)
   await f.api.action('remove', { account: f.api.state.accounts[0].id })
   assert.equal(f.api.list().length, 0)
 })

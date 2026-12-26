@@ -27,6 +27,8 @@ for (const channel of ['trae', 'workbuddy'])
   api.state.accounts.push({
     channel,
     id: randomUUID(),
+    balance: channel === 'trae' ? 120 : 56,
+    unit: '积分',
     mask: 'account',
     enabled: true,
     source: 'live',
@@ -36,7 +38,7 @@ for (const channel of ['trae', 'workbuddy'])
       model(
         {
           id: 'sample',
-          contextOptions: [500000, 1000000],
+          contextOptions: channel === 'trae' ? [500000, 1000000] : [],
           contextWindow: 500000,
           supportsImage: channel === 'workbuddy',
           isFree: true,
@@ -62,9 +64,16 @@ class A extends LlmAdapter {
 }
 const unreg = llm.registerAdapter(['free-quota'], new A())
 const list = await llm.listModels('free-quota')
-assert.equal(list.length, 1)
+assert.equal(list.length, 2)
+assert.deepEqual(
+  list.map((m) => m.id),
+  ['trae::sample', 'workbuddy::sample'],
+)
+const listeners = new Set()
 const stream = () =>
-  Array.fromAsync(llm.stream({ model: 'sample', provider: 'free-quota', messages, sessionId: session }))
+  Array.fromAsync(
+    llm.stream({ model: snapshot.current.model, provider: 'free-quota', messages, sessionId: session }),
+  )
 const h = React.createElement
 global.IS_REACT_ACT_ENVIRONMENT = true
 let client
@@ -73,8 +82,8 @@ global.window = {
   confirm: () => true,
 }
 await import('../lib/client.js')
-const slots = {},
-  snapshot = { current: { model: 'sample', provider: 'free-quota' } }
+const slots = {}
+let snapshot = { current: { model: 'trae::sample', provider: 'free-quota' } }
 const sc = {
   slots: {
     inject: (id, fn) => fn(),
@@ -85,14 +94,22 @@ const sc = {
   effect: (fn) => fn(),
   inject: (k, fn) => fn(sc),
   modelDirectories: {
-    directoryFor: () => ({ store: { subscribe: () => () => {}, getSnapshot: () => snapshot } }),
+    directoryFor: () => ({
+      store: {
+        subscribe: (fn) => {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+        getSnapshot: () => snapshot,
+      },
+    }),
   },
   connection: {
     rpc: { call: async (_, route, o) => ({ ok: true, value: await api.action(o.method, o.payload) }) },
   },
 }
 client.apply(sc)
-let ui, box
+let ui, box, bar
 const click = async (tree, str) => {
   const b = tree.root.findAllByType('button').find((x) => x.children.join('').includes(str))
   assert.ok(b, str)
@@ -102,19 +119,19 @@ const content = (tree) => JSON.stringify(tree.toJSON())
 try {
   await act(async () => {
     ui = render.create(slots['settings.section']())
+    bar = render.create(slots['conversation.input.right']())
     box = render.create(slots['conversation.input.dock']())
   })
   assert.match(content(ui), /TRAE/)
-  assert.match(content(box), /请选择平台/)
-  for (const tab of ['模型与平台', '每日签到', '调用记录', '平台与账号']) await click(ui, tab)
-  await click(box, '换到 TRAE')
+  assert.doesNotMatch(content(ui), /合并|归并|设为默认/)
+  assert.match(content(bar), /120 积分/)
   assert.match(content(box), /历史记录含/)
-  await click(box, '免费额度')
-  const tier = box.root
-    .findAllByType('select')
-    .find((x) => x.props.children.some((o) => o.props.value === 1000000))
-  await act(async () => tier.props.onChange({ target: { value: '1000000' } }))
-  assert.match(content(box), /1M/)
+  for (const tab of ['模型列表', '每日签到', '调用记录', '平台与账号']) await click(ui, tab)
+  await click(bar, '1M')
+  assert.equal(
+    bar.root.findAllByType('button').find((x) => x.children.join('') === '1M').props['aria-pressed'],
+    true,
+  )
   await stream().catch(() => {})
   assert.equal(calls.length, 0)
   await act(async () => {
@@ -125,7 +142,13 @@ try {
   assert.equal(parts.at(-1).reason.kind, 'stop')
   assert.equal(calls[0][1].context, 1000000)
   assert.equal(calls[0][0].messages[0].content[0].type, 'text')
-  await click(box, '换到 WorkBuddy')
+  await act(async () => {
+    snapshot = { current: { model: 'workbuddy::sample', provider: 'free-quota' } }
+    for (const fn of listeners) fn()
+  })
+  assert.match(content(bar), /56 积分/)
+  assert.doesNotMatch(content(bar), /120 积分|上下文档位|选择上下文/)
+  assert.equal(box.toJSON(), null)
   await stream()
   assert.equal(calls[1][0].messages[0].content[0].type, 'image')
   console.log('OK DSH stream, UI tabs, 1M, history warning, one-time omission, switch to vision')
@@ -133,6 +156,7 @@ try {
   await act(async () => {
     ui?.unmount()
     box?.unmount()
+    bar?.unmount()
   })
   unreg()
   await api.close()

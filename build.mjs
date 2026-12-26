@@ -104,7 +104,7 @@ try {
     renameSync(dest, join(scratch, 'previous'))
   }
   try {
-    writeFileSync(join(scratch, 'out', '.generated'), '0.2.0')
+    writeFileSync(join(scratch, 'out', '.generated'), '0.2.1')
     renameSync(join(scratch, 'out'), dest)
   } catch (e) {
     if (existsSync(join(scratch, 'previous'))) renameSync(join(scratch, 'previous'), dest)
