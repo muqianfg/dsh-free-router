@@ -1,6 +1,10 @@
+vendor/
 node_modules/
-.env*
 *.log
 *.zip
-.DS_Store
-state/
+.env*
+*.tgz
+.build-*/
+.dsh-free-quota/
+*backup*.json
+*.private.json

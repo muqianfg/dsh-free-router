@@ -1,7 +1,7 @@
 - insert:
-    - id: dsh-free-router
-      name: dsh-free-router
+    - id: dsh-free-quota
+      name: dsh-free-quota
       meta:
         title:
           zh: 免费额度
-          en: Free Router
+          en: Free Quota
