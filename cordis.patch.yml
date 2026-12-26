@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-free-router
+      name: dsh-free-router
+      meta:
+        title:
+          zh: 免费额度
+          en: Free Router
