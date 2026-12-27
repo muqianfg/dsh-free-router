@@ -1,11 +1,12 @@
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import LlmRuntime from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { service } from '../lib/service.js'
+import { routes, PlatformAdapter } from '../lib/host.js'
 import { model } from '../lib/models.js'
 import React from 'react'
 import render, { act } from 'react-test-renderer'
@@ -29,6 +30,7 @@ for (const channel of ['trae', 'workbuddy'])
     id: randomUUID(),
     balance: channel === 'trae' ? 120 : 56,
     unit: '积分',
+    capacity: 500,
     mask: 'account',
     enabled: true,
     source: 'live',
@@ -38,6 +40,7 @@ for (const channel of ['trae', 'workbuddy'])
       model(
         {
           id: 'sample',
+          name: 'Test model',
           contextOptions: channel === 'trae' ? [500000, 1000000] : [],
           contextWindow: 500000,
           supportsImage: channel === 'workbuddy',
@@ -51,28 +54,25 @@ const ctx = new Context()
 ctx.plugin(LlmRuntime)
 await new Promise((r) => setTimeout(r, 140))
 const llm = ctx.get('llm')
-class A extends LlmAdapter {
-  listModels() {
-    return api.list()
-  }
-  stream(o) {
-    return api.stream(o)
-  }
-  async resolveModel(_, id) {
-    return { provider: 'free-quota', id, name: id, inputModalities: ['text', 'image'] }
-  }
-}
-const unreg = llm.registerAdapter(['free-quota'], new A())
-const list = await llm.listModels('free-quota')
-assert.equal(list.length, 2)
-assert.deepEqual(
-  list.map((m) => m.id),
-  ['trae::sample', 'workbuddy::sample'],
-)
+const adapter = new PlatformAdapter(api)
+const unreg = llm.registerAdapter(routes, adapter)
+const list = await llm.listModels('free-quota-trae')
+assert.equal(list.length, 1)
+assert.equal(list[0].id, 'trae::sample')
+assert.equal(list[0].name, 'Test model')
+assert.equal(adapter.providerInfo('free-quota-workbuddy').name, 'WorkBuddy')
+assert.equal(adapter.providerInfo('free-quota-trae').name, 'TRAE')
+assert.equal((await llm.listModels('free-quota-workbuddy'))[0].id, 'workbuddy::sample')
+assert.deepEqual(await llm.listModels('free-quota'), [])
 const listeners = new Set()
 const stream = () =>
   Array.fromAsync(
-    llm.stream({ model: snapshot.current.model, provider: 'free-quota', messages, sessionId: session }),
+    llm.stream({
+      model: snapshot.current.model,
+      provider: snapshot.current.provider,
+      messages,
+      sessionId: session,
+    }),
   )
 const h = React.createElement
 global.IS_REACT_ACT_ENVIRONMENT = true
@@ -83,7 +83,7 @@ global.window = {
 }
 await import('../lib/client.js')
 const slots = {}
-let snapshot = { current: { model: 'trae::sample', provider: 'free-quota' } }
+let snapshot = { current: { model: 'trae::sample', provider: 'free-quota-trae' } }
 const sc = {
   slots: {
     inject: (id, fn) => fn(),
@@ -125,6 +125,12 @@ try {
   assert.match(content(ui), /TRAE/)
   assert.doesNotMatch(content(ui), /合并|归并|设为默认/)
   assert.match(content(bar), /120 积分/)
+  const inline = bar.root.findByProps({ className: 'fq bar' })
+  assert.ok(
+    inline.children.findIndex((n) => n.props.className === 'tiers') <
+      inline.children.findIndex((n) => n.props.className === 'credit'),
+  )
+  assert.equal(bar.root.findAllByProps({ className: 'meter' })[0].findByType('i').props.style.width, '24%')
   assert.match(content(box), /历史记录含/)
   for (const tab of ['模型列表', '每日签到', '调用记录', '平台与账号']) await click(ui, tab)
   await click(bar, '1M')
@@ -143,7 +149,7 @@ try {
   assert.equal(calls[0][1].context, 1000000)
   assert.equal(calls[0][0].messages[0].content[0].type, 'text')
   await act(async () => {
-    snapshot = { current: { model: 'workbuddy::sample', provider: 'free-quota' } }
+    snapshot = { current: { model: 'workbuddy::sample', provider: 'free-quota-workbuddy' } }
     for (const fn of listeners) fn()
   })
   assert.match(content(bar), /56 积分/)

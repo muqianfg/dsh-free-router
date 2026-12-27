@@ -108,8 +108,12 @@ test('identical IDs stay platform-specific, with one entry per account pool', as
   f.add('workbuddy', { supportsImage: true })
   f.add('codearts', { id: 'm' })
   assert.deepEqual(
-    f.api.list().map((c) => c.name),
-    ['TRAE · Sample', 'WorkBuddy · Sample', 'CodeArts · Sample'],
+    f.api.list().map((c) => [c.provider, c.name]),
+    [
+      ['free-quota-trae', 'Sample'],
+      ['free-quota-workbuddy', 'Sample'],
+      ['free-quota-codearts', 'Sample'],
+    ],
   )
   assert.equal((await f.view()).current.accounts.length, 2)
   await assert.rejects(f.stream([], { model: 'M' }), /重新选择/)
@@ -385,4 +389,31 @@ test('offline backup requires opt-in, never replaces existing profiles and disab
   assert.throws(() => run('import', root))
   assert.equal(JSON.parse(readFileSync(join(root, 'settings.json'))).accounts[0].enabled, false)
   assert.match(readFileSync(join(root, 'accounts', 'trae', a.id, 'credentials.json'), 'utf8'), /fixture/)
+})
+
+test('provider and model must agree, legacy chat still uses the original platform', async (t) => {
+  const f = setup(t)
+  f.add('trae')
+  f.add('workbuddy')
+  await assert.rejects(f.stream([], { provider: 'free-quota-workbuddy', model: 'trae::M' }), /重新选择/)
+  assert.equal(f.calls.length, 0)
+  await f.stream([], { provider: 'free-quota-trae' })
+  await f.stream([], { provider: 'free-quota', model: 'workbuddy::M' })
+  assert.deepEqual(
+    f.calls.map((c) => c.req.provider),
+    ['trae', 'workbuddy'],
+  )
+})
+test('remaining credit meter needs comparable capacity for every included account', async (t) => {
+  const f = setup(t),
+    a = f.add('trae')
+  assert.equal((await f.view()).balance.capacity, null)
+  a.capacity = 50
+  assert.equal((await f.view()).balance.capacity, 50)
+  const b = f.add('trae')
+  assert.equal((await f.view()).balance.capacity, null)
+  b.windows = [{ balance: 10, limit: 20, unit: '积分' }]
+  assert.equal((await f.view()).balance.capacity, 70)
+  b.windows.push({ balance: 0, limit: 80, unit: '积分' })
+  assert.equal((await f.view()).balance.capacity, null)
 })
